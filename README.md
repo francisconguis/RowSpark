@@ -9,7 +9,7 @@ An interactive, production-ready AI data analytics copilot built with **Streamli
 ## Key Features
 
 - **Plain-English Text-to-SQL:** Translates natural-language questions into valid, read-only SQLite queries using Gemini structured outputs (Pydantic) with automatic retry and model fallback (`gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.5-flash`).
-- **Bring Your Own Dataset (CSV Upload):** Upload one or multiple `.csv` files directly in the sidebar. Files are sanitized into clean SQLite tables inside a session-isolated temporary database, and you can switch back to the sample retail database anytime.
+- **Bring Your Own Dataset (CSV Upload):** Upload one or multiple `.csv` files directly in the sidebar, with a one-click **Remove all** button to clear staged files. Uploaded files are sanitized into clean SQLite tables inside a session-isolated temporary database, and you can switch back to the sample retail database anytime.
 - **Auto-Generated & Refreshable Questions:** Automatically generates 5 tailored starter questions based on your uploaded CSV schema, with a `🔄` refresh button to explore new angles and metrics on demand.
 - **Full Dataset Preview:** Click **Preview Uploaded CSV** after uploading to inspect the entire dataset in an interactive, searchable, sortable table (with tabs when multiple CSVs are uploaded).
 - **Automatic Visualizations & KPIs:** Renders KPI summary cards (`st.metric`), interactive Plotly charts (`bar`, `line`, `pie`, or `table`), an expandable **Generated SQL & Logic** block, and a downloadable CSV table for every query.
@@ -36,7 +36,7 @@ An interactive, production-ready AI data analytics copilot built with **Streamli
 3. Inspect the **Insight Logic**, expand **Generated SQL & Logic** to verify the query, interact with the Plotly chart, or click **Download CSV** to export results.
 
 ### Option B: Analyze Your Own CSV Dataset
-1. In the sidebar under **Upload Your Dataset (CSV)**, upload one or more `.csv` files and click **Upload & Generate Questions**.
+1. In the sidebar under **Upload Your Dataset (CSV)**, upload one or more `.csv` files (use **Remove all** to clear selected files in one click) and click **Upload & Generate Questions**.
 2. Click **Preview Uploaded CSV** anytime to view your full uploaded table(s), or open **Live Database Schema** to check sanitized table and column names.
 3. Click any of the 5 AI-generated **Suggested Questions** (or hit `🔄` for 5 fresh ideas), or type your own question about your data.
 
