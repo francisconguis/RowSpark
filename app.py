@@ -375,6 +375,14 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
 
         if is_custom:
             st.info(f"Active: **{st.session_state.get('dataset_label', 'Uploaded CSV')}**", icon="📁")
+            preview_open = st.session_state.get("show_csv_preview", False)
+            if st.button(
+                "Hide CSV Preview" if preview_open else "👁️ Preview Uploaded CSV",
+                use_container_width=True,
+            ):
+                st.session_state["show_csv_preview"] = not preview_open
+                st.rerun()
+
             if st.button("Reset to Sample Retail DB", use_container_width=True):
                 try:
                     Path(st.session_state["custom_db_path"]).unlink(missing_ok=True)
@@ -382,6 +390,7 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
                     pass
                 st.session_state.pop("custom_db_path", None)
                 st.session_state.pop("dataset_label", None)
+                st.session_state["show_csv_preview"] = False
                 st.session_state["active_questions"] = SAMPLE_QUESTIONS
                 st.session_state["last_result"] = None
                 load_schema_metadata.clear()
@@ -467,6 +476,36 @@ def run_analysis(question: str, api_key: str, db_path: Path) -> None:
             }
 
 
+def render_uploaded_dataset_preview(db_path: Path) -> None:
+    """Render a full interactive preview of the user's uploaded CSV table(s)."""
+    schema = load_schema_metadata(str(db_path))
+    table_names = list(schema.keys())
+    if not table_names:
+        return
+
+    with st.container(border=True):
+        header_col, close_col = st.columns([5, 1])
+        header_col.subheader("Uploaded Dataset Preview")
+        if close_col.button("Close Preview", use_container_width=True):
+            st.session_state["show_csv_preview"] = False
+            st.rerun()
+
+        if len(table_names) == 1:
+            table_name = table_names[0]
+            preview_df = execute_readonly_query(f'SELECT * FROM "{table_name}"', db_path=db_path)
+            st.caption(f"Table: `{table_name}` • **{len(preview_df):,}** rows × **{len(preview_df.columns)}** columns")
+            st.dataframe(preview_df, use_container_width=True, height=450)
+        else:
+            tabs = st.tabs([f"{name} ({schema[name]['row_count']:,} rows)" for name in table_names])
+            for tab, table_name in zip(tabs, table_names):
+                with tab:
+                    preview_df = execute_readonly_query(f'SELECT * FROM "{table_name}"', db_path=db_path)
+                    st.caption(
+                        f"Table: `{table_name}` • **{len(preview_df):,}** rows × **{len(preview_df.columns)}** columns"
+                    )
+                    st.dataframe(preview_df, use_container_width=True, height=450)
+
+
 def main() -> None:
     default_db_path = ensure_database()
     api_key, db_path, selected_sample = render_sidebar(default_db_path)
@@ -479,6 +518,8 @@ def main() -> None:
             f"Analyzing **{st.session_state.get('dataset_label', 'your uploaded CSV dataset')}**. "
             "Ask plain-English questions below or click one of the AI-generated starter prompts in the sidebar."
         )
+        if st.session_state.get("show_csv_preview", False):
+            render_uploaded_dataset_preview(db_path)
     else:
         st.markdown(
             "Ask plain-English questions about your retail sales, customers, regions, and sales reps — "
