@@ -63,7 +63,6 @@ flowchart LR
 ├── app.py              # Streamlit UI, CSV uploader/preview, KPIs & Plotly visualization engine
 ├── db_setup.py         # Relational schema creation & ~500-order retail dataset seeder
 ├── sql_agent.py        # Schema profiling, Gemini structured outputs, retry/fallback & SQL safety validator
-├── run_app.bat         # One-click Windows launcher (creates .venv, installs deps, launches Streamlit)
 ├── requirements.txt    # Pinned Python dependencies
 ├── .env.example        # Environment variable template for GEMINI_API_KEY
 └── README.md           # Documentation & deployment guide
@@ -98,11 +97,6 @@ To guarantee LLM-generated queries can never mutate or corrupt data, two indepen
 
 ## Local Setup
 
-### Quickest Way on Windows
-1. Copy `.env.example` to `.env` and set `GEMINI_API_KEY=your_actual_key` (optional, you can also enter a key in the sidebar).
-2. Double-click **`run_app.bat`** to automatically create `.venv`, install `requirements.txt`, and launch the app.
-
-### Manual Setup (Windows / macOS / Linux)
 ```bash
 python -m venv .venv
 # Windows (PowerShell): .\.venv\Scripts\python.exe -m pip install -r requirements.txt
