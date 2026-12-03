@@ -25,9 +25,8 @@ from db_setup import DEFAULT_DB_PATH
 MODEL_NAME = "gemini-3.8-flash"
 FALLBACK_MODELS: tuple[str, ...] = (
     MODEL_NAME,
-    "gemini-3.8-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
 )
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -255,6 +254,7 @@ def generate_sql_plan(
 
     response = None
     last_error: Optional[Exception] = None
+    last_transient_error: Optional[Exception] = None
     max_attempts_per_model = 3
 
     for model_name in FALLBACK_MODELS:
@@ -273,6 +273,7 @@ def generate_sql_plan(
                     # Model unavailable for this key; move directly to next fallback
                     break
                 if status_code in TRANSIENT_STATUS_CODES:
+                    last_transient_error = exc
                     if attempt < max_attempts_per_model - 1:
                         time.sleep(1.5 * (2**attempt))
                         continue
@@ -284,11 +285,11 @@ def generate_sql_plan(
             break
 
     if response is None:
-        if isinstance(last_error, genai_errors.APIError) and getattr(last_error, "code", None) in TRANSIENT_STATUS_CODES:
+        if last_transient_error is not None:
             raise RuntimeError(
                 "Gemini servers are temporarily experiencing high demand (503/429). "
                 "Automatic retries and fallback models were attempted — please try again in a few seconds."
-            ) from last_error
+            ) from last_transient_error
         raise RuntimeError(f"Failed to generate SQL query: {last_error}") from last_error
 
     if response.parsed is not None:
