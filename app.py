@@ -575,7 +575,7 @@ def main() -> None:
             render_uploaded_dataset_preview(db_path)
     else:
         st.markdown(
-            "Ask plain-English questions about the built-in retail dataset — "
+            "Ask plain-English questions about the built-in retail dataset, "
             "or upload any CSV dataset in the sidebar. Every query runs as transparent, read-only SQL."
         )
 
