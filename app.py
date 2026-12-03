@@ -1,8 +1,8 @@
 """
-Text-to-SQL Business Analytics Copilot (Streamlit Web Application).
+Text-to-SQL Data Analytics Copilot (Streamlit Web Application).
 
-Translates plain-English business questions into validated, read-only SQLite
-queries via Gemini 2.5 Flash, executes them safely in read-only URI mode, and
+Translates plain-English questions into validated, read-only SQLite
+queries via Gemini, executes them safely in read-only URI mode, and
 renders summary KPIs, interactive Plotly charts, and downloadable data tables.
 """
 
@@ -41,7 +41,7 @@ SAMPLE_QUESTIONS: list[str] = [
 ]
 
 st.set_page_config(
-    page_title="Text-to-SQL Analytics Copilot",
+    page_title="Text-to-SQL Data Analytics Copilot",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -349,7 +349,7 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
             use_container_width=True,
             disabled=not uploaded_files,
         ):
-            with st.spinner("Loading CSV into SQLite and generating tailored business questions..."):
+            with st.spinner("Loading CSV into SQLite and generating tailored questions..."):
                 try:
                     custom_db, table_names, total_rows = load_csvs_to_sqlite(uploaded_files)
                     st.session_state["custom_db_path"] = str(custom_db)
@@ -401,17 +401,17 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
 
         st.divider()
         q_head_col, q_refresh_col = st.columns([4, 1], vertical_alignment="center")
-        q_head_col.subheader("Suggested Business Questions" if is_custom else "Sample Business Questions")
+        q_head_col.subheader("Suggested Questions" if is_custom else "Sample Questions")
         if q_refresh_col.button(
             "🔄",
             key="refresh_questions_btn",
-            help="Generate 5 new business questions for the active dataset",
+            help="Generate 5 new questions for the active dataset",
             use_container_width=True,
         ):
             if not api_key or not api_key.strip():
                 st.warning("Enter your Gemini API key above to generate new AI questions.")
             else:
-                with st.spinner("Generating fresh business questions..."):
+                with st.spinner("Generating fresh questions..."):
                     try:
                         new_questions = generate_suggested_questions(
                             api_key=api_key,
@@ -463,7 +463,7 @@ def run_analysis(question: str, api_key: str, db_path: Path) -> None:
         return
 
     if not question or not question.strip():
-        st.warning("Please enter a business question first.")
+        st.warning("Please enter a question first.")
         return
 
     with st.spinner("Generating read-only SQL query and analyzing results..."):
@@ -535,7 +535,7 @@ def main() -> None:
     is_custom_dataset = db_path != default_db_path
 
     # Header
-    st.title("Text-to-SQL Business Analytics Copilot")
+    st.title("Text-to-SQL Data Analytics Copilot")
     if is_custom_dataset:
         st.markdown(
             f"Analyzing **{st.session_state.get('dataset_label', 'your uploaded CSV dataset')}**. "
@@ -545,8 +545,8 @@ def main() -> None:
             render_uploaded_dataset_preview(db_path)
     else:
         st.markdown(
-            "Ask plain-English questions about your retail sales, customers, regions, and sales reps — "
-            "or upload your own CSV dataset in the sidebar. Every query runs as transparent, read-only SQL."
+            "Ask plain-English questions about the built-in retail dataset — "
+            "or upload any CSV dataset in the sidebar. Every query runs as transparent, read-only SQL."
         )
 
     if selected_sample:
@@ -554,7 +554,7 @@ def main() -> None:
 
     with st.form("query_form", clear_on_submit=False):
         question = st.text_input(
-            "Ask a business question",
+            "Ask a question about your data",
             key="question_input",
             placeholder="e.g., Which product category generated the highest net revenue?",
         )
@@ -569,7 +569,7 @@ def main() -> None:
     result = st.session_state.get("last_result")
     if not result:
         st.info(
-            "👆 Type a question above or click one of the **Sample Business Questions** in the sidebar to begin."
+            "👆 Type a question above or click one of the **Suggested / Sample Questions** in the sidebar to begin."
         )
         return
 

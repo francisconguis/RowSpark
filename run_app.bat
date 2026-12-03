@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==================================================
-echo   Text-to-SQL Business Analytics Copilot
+echo   Text-to-SQL Data Analytics Copilot
 echo ==================================================
 
 if not exist ".venv\Scripts\python.exe" (

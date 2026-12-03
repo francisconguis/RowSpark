@@ -378,8 +378,8 @@ def generate_suggested_questions(
         )
 
     system_instruction = (
-        "You are a senior business analyst. Based ONLY on the SQLite database schema below, "
-        f"generate exactly {num_questions} practical, plain-English business questions that a founder or operator "
+        "You are a senior data analyst. Based ONLY on the SQLite database schema below, "
+        f"generate exactly {num_questions} practical, plain-English analytical questions that a user "
         "would ask right away. Make them specific to the actual tables and columns, concise (under 14 words each), "
         "and diverse (mix of top-N rankings, category comparisons, trends over time if dates exist, and summary KPIs)."
         f"{avoid_block}\n\n"
@@ -414,8 +414,8 @@ def generate_sql_plan(
     schema_context = format_schema_for_prompt(db_path)
 
     system_instruction = (
-        "You are a senior analytics engineer and Text-to-SQL copilot for a retail business. "
-        "Translate the user's business question into a single, accurate, read-only SQLite query.\n\n"
+        "You are a senior analytics engineer and Text-to-SQL copilot. "
+        "Translate the user's question into a single, accurate, read-only SQLite query.\n\n"
         "Strict Rules:\n"
         "1. Dialect is SQLite. Use strftime('%Y-%m', order_date) for monthly grouping, ROUND(..., 2) for currency/percentages, and NULLIF(..., 0) to prevent division by zero.\n"
         "2. Output ONLY a single SELECT or WITH ... SELECT statement. Never include comments (-- or /* */), semicolons inside the query, or any write/DDL keywords.\n"

@@ -1,6 +1,6 @@
-# Text-to-SQL Business Analytics Copilot
+# Text-to-SQL Data Analytics Copilot
 
-An interactive, production-ready AI analytics copilot for startup founders and operators. Ask plain-English business questions and get transparent, read-only SQL queries, KPI metrics, interactive Plotly visualizations, and downloadable CSV tables powered by **Gemini 3.8 Flash** (`google-genai`), **Streamlit**, **SQLite**, **Pandas**, and **Plotly**.
+An interactive, production-ready AI data analytics copilot. Ask plain-English questions about the built-in retail dataset—or upload any CSV file of your own—and get transparent, read-only SQL queries, AI-suggested starter questions, KPI metrics, interactive Plotly visualizations, and downloadable CSV tables powered by **Gemini 3.8 Flash** (`google-genai`), **Streamlit**, **SQLite**, **Pandas**, and **Plotly**.
 
 ---
 
