@@ -361,26 +361,37 @@ def generate_suggested_questions(
     api_key: str,
     db_path: Path | str = DEFAULT_DB_PATH,
     num_questions: int = 5,
+    exclude_questions: Optional[list[str]] = None,
 ) -> list[str]:
     """Use Gemini to generate tailored business questions based on the active database schema."""
     if not api_key or not api_key.strip():
         return generate_fallback_questions(db_path)
 
     schema_context = format_schema_for_prompt(db_path)
+    avoid_block = ""
+    if exclude_questions:
+        avoid_list = "\n".join(f"  - {q}" for q in exclude_questions)
+        avoid_block = (
+            "\n\nDo NOT repeat or closely rephrase any of these previous questions — "
+            "explore fresh metrics, groupings, or business angles instead:\n"
+            f"{avoid_list}"
+        )
+
     system_instruction = (
         "You are a senior business analyst. Based ONLY on the SQLite database schema below, "
         f"generate exactly {num_questions} practical, plain-English business questions that a founder or operator "
         "would ask right away. Make them specific to the actual tables and columns, concise (under 14 words each), "
-        "and diverse (mix of top-N rankings, category comparisons, trends over time if dates exist, and summary KPIs).\n\n"
+        "and diverse (mix of top-N rankings, category comparisons, trends over time if dates exist, and summary KPIs)."
+        f"{avoid_block}\n\n"
         f"Database Schema:\n{schema_context}"
     )
 
     result: SuggestedQuestions = _call_gemini_structured(
         api_key=api_key,
         system_instruction=system_instruction,
-        user_prompt=f"Generate {num_questions} high-value starter business questions for this dataset.",
+        user_prompt=f"Generate {num_questions} fresh, high-value business questions for this dataset.",
         response_schema=SuggestedQuestions,
-        temperature=0.3,
+        temperature=0.7 if exclude_questions else 0.3,
     )
     cleaned = [q.strip() for q in result.questions if q and q.strip()]
     return cleaned[:num_questions] if cleaned else generate_fallback_questions(db_path)

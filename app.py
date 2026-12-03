@@ -400,7 +400,30 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
         active_questions: list[str] = st.session_state.get("active_questions") or SAMPLE_QUESTIONS
 
         st.divider()
-        st.subheader("Suggested Business Questions" if is_custom else "Sample Business Questions")
+        q_head_col, q_refresh_col = st.columns([4, 1], vertical_alignment="center")
+        q_head_col.subheader("Suggested Business Questions" if is_custom else "Sample Business Questions")
+        if q_refresh_col.button(
+            "🔄",
+            key="refresh_questions_btn",
+            help="Generate 5 new business questions for the active dataset",
+            use_container_width=True,
+        ):
+            if not api_key or not api_key.strip():
+                st.warning("Enter your Gemini API key above to generate new AI questions.")
+            else:
+                with st.spinner("Generating fresh business questions..."):
+                    try:
+                        new_questions = generate_suggested_questions(
+                            api_key=api_key,
+                            db_path=active_db_path,
+                            num_questions=5,
+                            exclude_questions=active_questions,
+                        )
+                        st.session_state["active_questions"] = new_questions
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not refresh questions: {exc}")
+
         st.caption("Click any prompt below to run it immediately:")
         for idx, sample in enumerate(active_questions):
             if st.button(sample, key=f"sample_q_{idx}", use_container_width=True):
