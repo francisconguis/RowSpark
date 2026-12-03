@@ -41,7 +41,7 @@ SAMPLE_QUESTIONS: list[str] = [
 ]
 
 st.set_page_config(
-    page_title="RowSpark | Text-to-SQL Data Analytics Copilot",
+    page_title="RowSpark",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
