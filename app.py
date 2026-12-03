@@ -347,10 +347,27 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
 
         st.divider()
         st.subheader("Upload Your Dataset (CSV)")
+        uploader_version = st.session_state.get("csv_uploader_key", 0)
+        uploader_widget_key = f"csv_uploader_{uploader_version}"
+
+        upload_label_col, remove_all_col = st.columns([2.4, 1.6], vertical_alignment="center")
+        upload_label_col.caption("Upload one or more CSV files")
+        if remove_all_col.button(
+            "Remove all",
+            key="remove_all_csvs_btn",
+            use_container_width=True,
+            disabled=not bool(st.session_state.get(uploader_widget_key)),
+            help="Clear all selected CSV files from the uploader",
+        ):
+            st.session_state["csv_uploader_key"] = uploader_version + 1
+            st.rerun()
+
         uploaded_files = st.file_uploader(
             "Upload one or more CSV files",
             type=["csv"],
             accept_multiple_files=True,
+            key=uploader_widget_key,
+            label_visibility="collapsed",
             help="Stored in a temporary, session-isolated SQLite database queried in strict read-only mode.",
         )
 
@@ -402,6 +419,7 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
                 st.session_state.pop("custom_db_path", None)
                 st.session_state.pop("dataset_label", None)
                 st.session_state["show_csv_preview"] = False
+                st.session_state["csv_uploader_key"] = uploader_version + 1
                 st.session_state["active_questions"] = SAMPLE_QUESTIONS
                 st.session_state["last_result"] = None
                 load_schema_metadata.clear()
