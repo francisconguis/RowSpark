@@ -1,5 +1,5 @@
 """
-Text-to-SQL AI agent, schema extractor, and read-only safety guardrail module.
+Text-to-SQL AI agent, schema extractor, and read-only safety guardrail module for RowSpark.
 
 Uses the official `google-genai` SDK with `gemini-3.8-flash` and Pydantic
 structured outputs to translate plain-English business questions into validated,

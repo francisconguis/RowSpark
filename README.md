@@ -1,8 +1,8 @@
-# Text-to-SQL Data Analytics Copilot
+# ⚡ RowSpark
 
-An interactive, production-ready AI data analytics copilot built with **Streamlit**, **Gemini (`google-genai`)**, **SQLite**, **Pandas**, and **Plotly**. Ask plain-English questions about the built-in retail database, or upload any CSV dataset of your own, and immediately get transparent read-only SQL queries, KPI metrics, interactive Plotly visualizations, and downloadable CSV results.
+**RowSpark** is an interactive, production-ready Text-to-SQL Data Analytics Copilot built with **Streamlit**, **Gemini (`google-genai`)**, **SQLite**, **Pandas**, and **Plotly**. Ask plain-English questions about the built-in retail database, or upload any CSV dataset of your own, and immediately get transparent read-only SQL queries, KPI metrics, interactive Plotly visualizations, and downloadable CSV results.
 
-**Live App:** [Launch on Streamlit Community Cloud](https://text-to-sql-analytics-copilot.streamlit.app/)
+**Live App:** [Launch RowSpark on Streamlit Community Cloud](https://text-to-sql-analytics-copilot.streamlit.app/)
 
 ---
 

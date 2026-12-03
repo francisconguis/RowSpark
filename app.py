@@ -1,5 +1,5 @@
 """
-Text-to-SQL Data Analytics Copilot (Streamlit Web Application).
+RowSpark: Text-to-SQL Data Analytics Copilot (Streamlit Web Application).
 
 Translates plain-English questions into validated, read-only SQLite
 queries via Gemini, executes them safely in read-only URI mode, and
@@ -41,8 +41,8 @@ SAMPLE_QUESTIONS: list[str] = [
 ]
 
 st.set_page_config(
-    page_title="Text-to-SQL Data Analytics Copilot",
-    page_icon="📊",
+    page_title="RowSpark | Text-to-SQL Data Analytics Copilot",
+    page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -316,7 +316,7 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
     selected_sample: Optional[str] = None
 
     with st.sidebar:
-        st.title("📊 Analytics Copilot")
+        st.title("⚡ RowSpark")
         st.caption(f"Powered by `{MODEL_NAME}` • Read-Only SQLite")
 
         server_key = _load_local_env_key("GEMINI_API_KEY")
@@ -564,7 +564,8 @@ def main() -> None:
     is_custom_dataset = db_path != default_db_path
 
     # Header
-    st.title("Text-to-SQL Data Analytics Copilot")
+    st.title("⚡ RowSpark")
+    st.caption("Text-to-SQL Data Analytics Copilot")
     if is_custom_dataset:
         st.markdown(
             f"Analyzing **{st.session_state.get('dataset_label', 'your uploaded CSV dataset')}**. "
