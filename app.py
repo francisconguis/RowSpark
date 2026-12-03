@@ -319,20 +319,31 @@ def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
         st.title("📊 Analytics Copilot")
         st.caption(f"Powered by `{MODEL_NAME}` • Read-Only SQLite")
 
-        default_key = _load_local_env_key("GEMINI_API_KEY")
-        api_key = st.text_input(
-            "Gemini API Key",
-            value=st.session_state.get("gemini_api_key", default_key),
-            type="password",
-            placeholder="AIza...",
-            help="Loaded automatically from GEMINI_API_KEY env var if set, or paste your own key here.",
-        )
-        st.session_state["gemini_api_key"] = api_key
-
-        if api_key:
-            st.success("API key configured", icon="✅")
+        server_key = _load_local_env_key("GEMINI_API_KEY")
+        if server_key:
+            st.success("API key configured (server-managed)", icon="✅")
+            with st.expander("Use your own Gemini API key (optional)", expanded=False):
+                user_override_key = st.text_input(
+                    "Custom Gemini API Key",
+                    value="",
+                    type="password",
+                    placeholder="Paste your own key to override...",
+                    help="Optional: enter your own Gemini API key for this session. The server key is never exposed to the browser.",
+                )
+            api_key = user_override_key.strip() if user_override_key.strip() else server_key
         else:
-            st.warning("Enter your Gemini API key to run queries.", icon="🔑")
+            api_key = st.text_input(
+                "Gemini API Key",
+                value=st.session_state.get("user_gemini_api_key", ""),
+                type="password",
+                placeholder="Paste your Gemini API key...",
+                help="Required to run queries. Stored only in your current browser session.",
+            ).strip()
+            st.session_state["user_gemini_api_key"] = api_key
+            if api_key:
+                st.success("API key configured", icon="✅")
+            else:
+                st.warning("Enter your Gemini API key to run queries.", icon="🔑")
 
         st.divider()
         st.subheader("Upload Your Dataset (CSV)")
