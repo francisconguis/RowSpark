@@ -1,7 +1,7 @@
 """
 Text-to-SQL AI agent, schema extractor, and read-only safety guardrail module.
 
-Uses the official `google-genai` SDK with `gemini-2.5-flash` and Pydantic
+Uses the official `google-genai` SDK with `gemini-3.8-flash` and Pydantic
 structured outputs to translate plain-English business questions into validated,
 read-only SQLite queries.
 """
@@ -10,17 +10,26 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 import pandas as pd
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
 from db_setup import DEFAULT_DB_PATH
 
 MODEL_NAME = "gemini-3.8-flash"
+FALLBACK_MODELS: tuple[str, ...] = (
+    MODEL_NAME,
+    "gemini-3.8-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+)
+TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
 # Keywords and SQL syntax patterns forbidden in read-only analytics queries.
 FORBIDDEN_KEYWORD_PATTERN = re.compile(
@@ -211,7 +220,7 @@ def generate_sql_plan(
 ) -> SQLQueryPlan:
     """
     Translate a plain-English analytics question into a validated `SQLQueryPlan`
-    using Gemini 2.5 Flash structured outputs.
+    using Gemini structured outputs with automatic retry and model fallback.
     """
     if not api_key or not api_key.strip():
         raise ValueError("A valid Gemini API key is required.")
@@ -237,16 +246,50 @@ def generate_sql_plan(
     )
 
     client = genai.Client(api_key=api_key.strip())
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=question.strip(),
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=SQLQueryPlan,
-            temperature=0.0,
-        ),
+    config = types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        response_mime_type="application/json",
+        response_schema=SQLQueryPlan,
+        temperature=0.0,
     )
+
+    response = None
+    last_error: Optional[Exception] = None
+    max_attempts_per_model = 3
+
+    for model_name in FALLBACK_MODELS:
+        for attempt in range(max_attempts_per_model):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=question.strip(),
+                    config=config,
+                )
+                break
+            except genai_errors.APIError as exc:
+                last_error = exc
+                status_code = getattr(exc, "code", None)
+                if status_code == 404:
+                    # Model unavailable for this key; move directly to next fallback
+                    break
+                if status_code in TRANSIENT_STATUS_CODES:
+                    if attempt < max_attempts_per_model - 1:
+                        time.sleep(1.5 * (2**attempt))
+                        continue
+                    # Exhausted retries on this model; try next fallback model
+                    break
+                # Non-transient error (e.g., 400/401/403 invalid API key) — fail immediately
+                raise
+        if response is not None:
+            break
+
+    if response is None:
+        if isinstance(last_error, genai_errors.APIError) and getattr(last_error, "code", None) in TRANSIENT_STATUS_CODES:
+            raise RuntimeError(
+                "Gemini servers are temporarily experiencing high demand (503/429). "
+                "Automatic retries and fallback models were attempted — please try again in a few seconds."
+            ) from last_error
+        raise RuntimeError(f"Failed to generate SQL query: {last_error}") from last_error
 
     if response.parsed is not None:
         plan = (
