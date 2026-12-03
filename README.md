@@ -2,7 +2,7 @@
 
 An interactive, production-ready AI data analytics copilot built with **Streamlit**, **Gemini (`google-genai`)**, **SQLite**, **Pandas**, and **Plotly**. Ask plain-English questions about the built-in retail database, or upload any CSV dataset of your own, and immediately get transparent read-only SQL queries, KPI metrics, interactive Plotly visualizations, and downloadable CSV results.
 
-**Live App:** [Launch on Streamlit Community Cloud](https://text-to-sql-analytics-copilot-am7e9eeroeyo4snaxsfrzo.streamlit.app/)
+**Live App:** [Launch on Streamlit Community Cloud](https://text-to-sql-analytics-copilot.streamlit.app/)
 
 ---
 
