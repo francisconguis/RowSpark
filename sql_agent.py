@@ -69,6 +69,14 @@ class SQLQueryPlan(BaseModel):
     )
 
 
+class SuggestedQuestions(BaseModel):
+    """Structured output schema for auto-generated business questions on uploaded datasets."""
+
+    questions: list[str] = Field(
+        description="A list of 5 concise, insightful, plain-English business questions directly answerable from the schema."
+    )
+
+
 def _open_readonly_connection(db_path: Path | str) -> sqlite3.Connection:
     """Open SQLite in strict read-only URI mode as a second layer of defense."""
     resolved = Path(db_path).resolve()
@@ -185,31 +193,197 @@ def format_schema_for_prompt(db_path: Path | str = DEFAULT_DB_PATH) -> str:
             lines.append(f"  - FK: {fk['from_col']} -> {fk['ref_table']}.{fk['ref_col']}")
 
     # Include exact categorical domain values so the LLM never guesses casing
+    default_retail_tables = {"orders", "products", "customers", "order_details"}
     with _open_readonly_connection(db_path) as conn:
-        regions = [r[0] for r in conn.execute("SELECT DISTINCT region FROM orders ORDER BY region;")]
-        categories = [r[0] for r in conn.execute("SELECT DISTINCT category FROM products ORDER BY category;")]
-        statuses = [r[0] for r in conn.execute("SELECT DISTINCT status FROM orders ORDER BY status;")]
-        segments = [r[0] for r in conn.execute("SELECT DISTINCT segment FROM customers ORDER BY segment;")]
-        date_bounds = conn.execute("SELECT MIN(order_date), MAX(order_date) FROM orders;").fetchone()
+        if default_retail_tables.issubset(schema.keys()):
+            regions = [r[0] for r in conn.execute("SELECT DISTINCT region FROM orders ORDER BY region;")]
+            categories = [r[0] for r in conn.execute("SELECT DISTINCT category FROM products ORDER BY category;")]
+            statuses = [r[0] for r in conn.execute("SELECT DISTINCT status FROM orders ORDER BY status;")]
+            segments = [r[0] for r in conn.execute("SELECT DISTINCT segment FROM customers ORDER BY segment;")]
+            date_bounds = conn.execute("SELECT MIN(order_date), MAX(order_date) FROM orders;").fetchone()
 
-    lines.extend(
-        [
-            "",
-            "Domain Reference Values:",
-            f"  - orders.region: {regions}",
-            f"  - orders.status: {statuses}",
-            f"  - products.category: {categories}",
-            f"  - customers.segment: {segments}",
-            f"  - orders.order_date range: {date_bounds[0]} to {date_bounds[1]} (ISO YYYY-MM-DD)",
-            "",
-            "Business Definitions:",
-            "  - Gross revenue = order_details.quantity * order_details.unit_price",
-            "  - Net revenue = order_details.line_total (already equals quantity * unit_price * (1 - discount_pct))",
-            "  - Unless the user asks about all statuses or returns/pending orders, exclude Returned orders (or filter status = 'Completed') when computing realized revenue.",
-            "  - Return rate (%) = ROUND(100.0 * SUM(CASE WHEN status = 'Returned' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 2)",
-        ]
-    )
+            lines.extend(
+                [
+                    "",
+                    "Domain Reference Values:",
+                    f"  - orders.region: {regions}",
+                    f"  - orders.status: {statuses}",
+                    f"  - products.category: {categories}",
+                    f"  - customers.segment: {segments}",
+                    f"  - orders.order_date range: {date_bounds[0]} to {date_bounds[1]} (ISO YYYY-MM-DD)",
+                    "",
+                    "Business Definitions:",
+                    "  - Gross revenue = order_details.quantity * order_details.unit_price",
+                    "  - Net revenue = order_details.line_total (already equals quantity * unit_price * (1 - discount_pct))",
+                    "  - Unless the user asks about all statuses or returns/pending orders, exclude Returned orders (or filter status = 'Completed') when computing realized revenue.",
+                    "  - Return rate (%) = ROUND(100.0 * SUM(CASE WHEN status = 'Returned' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 2)",
+                ]
+            )
+        else:
+            # Schema-agnostic profiling for user-uploaded CSV datasets
+            domain_lines: list[str] = []
+            for table, info in schema.items():
+                for col in info["columns"]:
+                    col_name = col["name"]
+                    col_type = (col["type"] or "").upper()
+                    try:
+                        if "TEXT" in col_type or "CHAR" in col_type or col_type == "":
+                            distinct_count = conn.execute(
+                                f'SELECT COUNT(DISTINCT "{col_name}") FROM "{table}" WHERE "{col_name}" IS NOT NULL;'
+                            ).fetchone()[0]
+                            if 2 <= distinct_count <= 15:
+                                vals = [
+                                    r[0]
+                                    for r in conn.execute(
+                                        f'SELECT DISTINCT "{col_name}" FROM "{table}" '
+                                        f'WHERE "{col_name}" IS NOT NULL ORDER BY "{col_name}" LIMIT 15;'
+                                    )
+                                ]
+                                domain_lines.append(f"  - {table}.{col_name}: {vals}")
+                            elif any(tok in col_name.lower() for tok in ("date", "time", "month", "year")):
+                                bounds = conn.execute(
+                                    f'SELECT MIN("{col_name}"), MAX("{col_name}") FROM "{table}";'
+                                ).fetchone()
+                                if bounds and bounds[0] is not None:
+                                    domain_lines.append(f"  - {table}.{col_name} range: {bounds[0]} to {bounds[1]}")
+                    except sqlite3.Error:
+                        continue
+            if domain_lines:
+                lines.append("")
+                lines.append("Domain Reference Values:")
+                lines.extend(domain_lines[:20])
+
     return "\n".join(lines)
+
+
+def _call_gemini_structured(
+    api_key: str,
+    system_instruction: str,
+    user_prompt: str,
+    response_schema: type[BaseModel],
+    temperature: float = 0.0,
+) -> Any:
+    """Invoke Gemini with structured output, exponential-backoff retries, and model fallback."""
+    client = genai.Client(api_key=api_key.strip())
+    config = types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        response_mime_type="application/json",
+        response_schema=response_schema,
+        temperature=temperature,
+    )
+
+    response = None
+    last_error: Optional[Exception] = None
+    last_transient_error: Optional[Exception] = None
+    max_attempts_per_model = 3
+
+    for model_name in FALLBACK_MODELS:
+        for attempt in range(max_attempts_per_model):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=config,
+                )
+                break
+            except genai_errors.APIError as exc:
+                last_error = exc
+                status_code = getattr(exc, "code", None)
+                if status_code == 404:
+                    break
+                if status_code in TRANSIENT_STATUS_CODES:
+                    last_transient_error = exc
+                    if attempt < max_attempts_per_model - 1:
+                        time.sleep(1.5 * (2**attempt))
+                        continue
+                    break
+                raise
+        if response is not None:
+            break
+
+    if response is None:
+        if last_transient_error is not None:
+            raise RuntimeError(
+                "Gemini servers are temporarily experiencing high demand (503/429). "
+                "Automatic retries and fallback models were attempted — please try again in a few seconds."
+            ) from last_transient_error
+        raise RuntimeError(f"Failed to call Gemini API: {last_error}") from last_error
+
+    if response.parsed is not None:
+        return (
+            response.parsed
+            if isinstance(response.parsed, response_schema)
+            else response_schema.model_validate(response.parsed)
+        )
+    if response.text:
+        return response_schema.model_validate_json(response.text)
+    raise RuntimeError("Gemini returned an empty response. Please try again.")
+
+
+def generate_fallback_questions(db_path: Path | str = DEFAULT_DB_PATH) -> list[str]:
+    """Generate 4–5 smart starter questions from schema metadata without calling an LLM."""
+    schema = get_database_schema(db_path)
+    questions: list[str] = []
+
+    for table, info in schema.items():
+        cols = info["columns"]
+        text_cols = [c["name"] for c in cols if "TEXT" in (c["type"] or "").upper() or (c["type"] or "") == ""]
+        num_cols = [
+            c["name"]
+            for c in cols
+            if any(t in (c["type"] or "").upper() for t in ("INT", "REAL", "NUM", "FLOAT", "DOUBLE"))
+            and not c["name"].lower().endswith("_id")
+            and c["name"].lower() != "id"
+        ]
+        date_cols = [c["name"] for c in cols if any(k in c["name"].lower() for k in ("date", "month", "year", "time"))]
+
+        pretty_table = table.replace("_", " ")
+        if text_cols and num_cols:
+            questions.append(f"Top 10 {text_cols[0].replace('_', ' ')} by total {num_cols[0].replace('_', ' ')} in {pretty_table}")
+            questions.append(f"What is the average {num_cols[0].replace('_', ' ')} by {text_cols[0].replace('_', ' ')}?")
+        if date_cols and num_cols:
+            questions.append(f"Show {num_cols[0].replace('_', ' ')} trends over {date_cols[0].replace('_', ' ')}")
+        if text_cols:
+            questions.append(f"Count of records by {text_cols[0].replace('_', ' ')} in {pretty_table}")
+        if num_cols:
+            questions.append(f"Summary statistics (total, average, min, max) of {num_cols[0].replace('_', ' ')}")
+
+    if not questions:
+        first_table = next(iter(schema.keys()), "the dataset")
+        questions = [
+            f"How many total rows are in {first_table}?",
+            f"Show the first 10 records from {first_table}",
+        ]
+    return questions[:5]
+
+
+def generate_suggested_questions(
+    api_key: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    num_questions: int = 5,
+) -> list[str]:
+    """Use Gemini to generate tailored business questions based on the active database schema."""
+    if not api_key or not api_key.strip():
+        return generate_fallback_questions(db_path)
+
+    schema_context = format_schema_for_prompt(db_path)
+    system_instruction = (
+        "You are a senior business analyst. Based ONLY on the SQLite database schema below, "
+        f"generate exactly {num_questions} practical, plain-English business questions that a founder or operator "
+        "would ask right away. Make them specific to the actual tables and columns, concise (under 14 words each), "
+        "and diverse (mix of top-N rankings, category comparisons, trends over time if dates exist, and summary KPIs).\n\n"
+        f"Database Schema:\n{schema_context}"
+    )
+
+    result: SuggestedQuestions = _call_gemini_structured(
+        api_key=api_key,
+        system_instruction=system_instruction,
+        user_prompt=f"Generate {num_questions} high-value starter business questions for this dataset.",
+        response_schema=SuggestedQuestions,
+        temperature=0.3,
+    )
+    cleaned = [q.strip() for q in result.questions if q and q.strip()]
+    return cleaned[:num_questions] if cleaned else generate_fallback_questions(db_path)
 
 
 def generate_sql_plan(
@@ -244,64 +418,13 @@ def generate_sql_plan(
         f"Database Schema:\n{schema_context}"
     )
 
-    client = genai.Client(api_key=api_key.strip())
-    config = types.GenerateContentConfig(
+    plan: SQLQueryPlan = _call_gemini_structured(
+        api_key=api_key,
         system_instruction=system_instruction,
-        response_mime_type="application/json",
+        user_prompt=question.strip(),
         response_schema=SQLQueryPlan,
         temperature=0.0,
     )
-
-    response = None
-    last_error: Optional[Exception] = None
-    last_transient_error: Optional[Exception] = None
-    max_attempts_per_model = 3
-
-    for model_name in FALLBACK_MODELS:
-        for attempt in range(max_attempts_per_model):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=question.strip(),
-                    config=config,
-                )
-                break
-            except genai_errors.APIError as exc:
-                last_error = exc
-                status_code = getattr(exc, "code", None)
-                if status_code == 404:
-                    # Model unavailable for this key; move directly to next fallback
-                    break
-                if status_code in TRANSIENT_STATUS_CODES:
-                    last_transient_error = exc
-                    if attempt < max_attempts_per_model - 1:
-                        time.sleep(1.5 * (2**attempt))
-                        continue
-                    # Exhausted retries on this model; try next fallback model
-                    break
-                # Non-transient error (e.g., 400/401/403 invalid API key) — fail immediately
-                raise
-        if response is not None:
-            break
-
-    if response is None:
-        if last_transient_error is not None:
-            raise RuntimeError(
-                "Gemini servers are temporarily experiencing high demand (503/429). "
-                "Automatic retries and fallback models were attempted — please try again in a few seconds."
-            ) from last_transient_error
-        raise RuntimeError(f"Failed to generate SQL query: {last_error}") from last_error
-
-    if response.parsed is not None:
-        plan = (
-            response.parsed
-            if isinstance(response.parsed, SQLQueryPlan)
-            else SQLQueryPlan.model_validate(response.parsed)
-        )
-    elif response.text:
-        plan = SQLQueryPlan.model_validate_json(response.text)
-    else:
-        raise RuntimeError("Gemini returned an empty response. Please try rephrasing your question.")
 
     # Enforce strict read-only safety validation before returning the plan
     plan.sql_query = validate_sql_query(plan.sql_query)

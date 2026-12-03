@@ -9,7 +9,9 @@ renders summary KPIs, interactive Plotly charts, and downloadable data tables.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -24,8 +26,10 @@ from sql_agent import (
     SQLQueryPlan,
     SQLSafetyError,
     execute_readonly_query,
-    get_database_schema,
+    generate_fallback_questions,
     generate_sql_plan,
+    generate_suggested_questions,
+    get_database_schema,
 )
 
 SAMPLE_QUESTIONS: list[str] = [
@@ -84,12 +88,85 @@ def load_schema_metadata(db_path_str: str) -> dict:
     return get_database_schema(db_path_str)
 
 
-def _format_metric_value(value: float, col_name: str) -> str:
+def _sanitize_identifier(raw_name: str, fallback: str = "table_data") -> str:
+    """Convert arbitrary filenames or CSV headers into safe snake_case SQLite identifiers."""
+    cleaned = re.sub(r"[^a-zA-Z0-9_]+", "_", str(raw_name).strip()).strip("_").lower()
+    if not cleaned:
+        cleaned = fallback
+    if cleaned[0].isdigit():
+        cleaned = f"t_{cleaned}"
+    return cleaned
+
+
+def load_csvs_to_sqlite(uploaded_files: list) -> tuple[Path, list[str], int]:
+    """
+    Save one or more uploaded CSV files into a session-isolated temporary SQLite DB.
+
+    Returns:
+        (db_path, table_names, total_rows)
+    """
+    # Clean up previous temporary DB for this session if present
+    prev_path_str = st.session_state.get("custom_db_path")
+    if prev_path_str:
+        try:
+            Path(prev_path_str).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    tmp_file = tempfile.NamedTemporaryFile(prefix="copilot_upload_", suffix=".db", delete=False)
+    tmp_path = Path(tmp_file.name)
+    tmp_file.close()
+
+    table_names: list[str] = []
+    used_tables: set[str] = set()
+    total_rows = 0
+
+    with sqlite3.connect(tmp_path) as conn:
+        for idx, uploaded in enumerate(uploaded_files):
+            uploaded.seek(0)
+            try:
+                df = pd.read_csv(uploaded)
+            except UnicodeDecodeError:
+                uploaded.seek(0)
+                df = pd.read_csv(uploaded, encoding="latin-1")
+
+            if df.empty or len(df.columns) == 0:
+                raise ValueError(f"Uploaded file '{uploaded.name}' is empty or has no columns.")
+
+            # Sanitize column names and deduplicate collisions
+            clean_cols: list[str] = []
+            seen_cols: dict[str, int] = {}
+            for col_idx, col in enumerate(df.columns):
+                base = _sanitize_identifier(col, fallback=f"col_{col_idx + 1}")
+                count = seen_cols.get(base, 0)
+                seen_cols[base] = count + 1
+                clean_cols.append(base if count == 0 else f"{base}_{count + 1}")
+            df.columns = clean_cols
+
+            # Sanitize table name from filename
+            base_table = _sanitize_identifier(Path(uploaded.name).stem, fallback=f"dataset_{idx + 1}")
+            table_name = base_table
+            suffix = 2
+            while table_name in used_tables:
+                table_name = f"{base_table}_{suffix}"
+                suffix += 1
+            used_tables.add(table_name)
+
+            df.to_sql(table_name, conn, if_exists="replace", index=False)
+            table_names.append(table_name)
+            total_rows += len(df)
+
+    return tmp_path, table_names, total_rows
+
+
+def _format_metric_value(value: float, col_name: str, is_custom_dataset: bool = False) -> str:
     """Format numeric KPI values cleanly based on column naming hints."""
     lower = col_name.lower()
     if any(token in lower for token in ("rate", "pct", "percent", "margin", "ratio")):
         return f"{value:,.2f}%"
-    if any(token in lower for token in ("rev", "spend", "sales", "total", "price", "cost", "amount", "quota", "profit", "aov")):
+    if not is_custom_dataset and any(
+        token in lower for token in ("rev", "spend", "sales", "total", "price", "cost", "amount", "quota", "profit", "aov")
+    ):
         return f"₱{value:,.2f}"
     if float(value).is_integer():
         return f"{int(value):,}"
@@ -185,7 +262,7 @@ def build_plotly_chart(df: pd.DataFrame, plan: SQLQueryPlan) -> Optional[go.Figu
     return fig
 
 
-def render_summary_metrics(df: pd.DataFrame, plan: SQLQueryPlan) -> None:
+def render_summary_metrics(df: pd.DataFrame, plan: SQLQueryPlan, is_custom_dataset: bool = False) -> None:
     """Render a row of key summary metrics (`st.metric`) when numeric data is returned."""
     numeric_cols = df.select_dtypes(include="number").columns.tolist()
     if df.empty or not numeric_cols:
@@ -208,14 +285,23 @@ def render_summary_metrics(df: pd.DataFrame, plan: SQLQueryPlan) -> None:
     col1.metric("Rows Returned", f"{len(df):,}")
 
     if is_rate:
-        col2.metric(f"Average {metric_label}", _format_metric_value(float(series.mean()), primary_metric))
+        col2.metric(
+            f"Average {metric_label}",
+            _format_metric_value(float(series.mean()), primary_metric, is_custom_dataset),
+        )
     else:
-        col2.metric(f"Total {metric_label}", _format_metric_value(float(series.sum()), primary_metric))
+        col2.metric(
+            f"Total {metric_label}",
+            _format_metric_value(float(series.sum()), primary_metric, is_custom_dataset),
+        )
 
-    col3.metric(f"Mean {metric_label}", _format_metric_value(float(series.mean()), primary_metric))
+    col3.metric(
+        f"Mean {metric_label}",
+        _format_metric_value(float(series.mean()), primary_metric, is_custom_dataset),
+    )
 
     max_idx = series.idxmax()
-    top_val = _format_metric_value(float(series.loc[max_idx]), primary_metric)
+    top_val = _format_metric_value(float(series.loc[max_idx]), primary_metric, is_custom_dataset)
     top_label = str(df.loc[max_idx, x_col]) if x_col and x_col in df.columns else None
     col4.metric(
         f"Highest {metric_label}",
@@ -225,8 +311,8 @@ def render_summary_metrics(df: pd.DataFrame, plan: SQLQueryPlan) -> None:
     )
 
 
-def render_sidebar(db_path: Path) -> tuple[str, Optional[str]]:
-    """Render sidebar controls: API key, sample questions, and live schema viewer."""
+def render_sidebar(default_db_path: Path) -> tuple[str, Path, Optional[str]]:
+    """Render sidebar controls: API key, CSV upload, sample questions, and live schema viewer."""
     selected_sample: Optional[str] = None
 
     with st.sidebar:
@@ -249,15 +335,71 @@ def render_sidebar(db_path: Path) -> tuple[str, Optional[str]]:
             st.warning("Enter your Gemini API key to run queries.", icon="🔑")
 
         st.divider()
-        st.subheader("Sample Business Questions")
+        st.subheader("Upload Your Dataset (CSV)")
+        uploaded_files = st.file_uploader(
+            "Upload one or more CSV files",
+            type=["csv"],
+            accept_multiple_files=True,
+            help="Stored in a temporary, session-isolated SQLite database queried in strict read-only mode.",
+        )
+
+        if st.button(
+            "Upload & Generate Questions",
+            type="primary",
+            use_container_width=True,
+            disabled=not uploaded_files,
+        ):
+            with st.spinner("Loading CSV into SQLite and generating tailored business questions..."):
+                try:
+                    custom_db, table_names, total_rows = load_csvs_to_sqlite(uploaded_files)
+                    st.session_state["custom_db_path"] = str(custom_db)
+                    st.session_state["dataset_label"] = (
+                        f"Uploaded CSV ({', '.join(table_names)} • {total_rows:,} rows)"
+                    )
+                    st.session_state["last_result"] = None
+                    load_schema_metadata.clear()
+
+                    try:
+                        questions = generate_suggested_questions(api_key=api_key, db_path=custom_db, num_questions=5)
+                    except Exception:
+                        questions = generate_fallback_questions(db_path=custom_db)
+
+                    st.session_state["active_questions"] = questions
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"CSV Upload Error: {exc}")
+
+        is_custom = bool(st.session_state.get("custom_db_path")) and Path(
+            st.session_state["custom_db_path"]
+        ).exists()
+
+        if is_custom:
+            st.info(f"Active: **{st.session_state.get('dataset_label', 'Uploaded CSV')}**", icon="📁")
+            if st.button("Reset to Sample Retail DB", use_container_width=True):
+                try:
+                    Path(st.session_state["custom_db_path"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                st.session_state.pop("custom_db_path", None)
+                st.session_state.pop("dataset_label", None)
+                st.session_state["active_questions"] = SAMPLE_QUESTIONS
+                st.session_state["last_result"] = None
+                load_schema_metadata.clear()
+                st.rerun()
+
+        active_db_path = Path(st.session_state["custom_db_path"]) if is_custom else default_db_path
+        active_questions: list[str] = st.session_state.get("active_questions") or SAMPLE_QUESTIONS
+
+        st.divider()
+        st.subheader("Suggested Business Questions" if is_custom else "Sample Business Questions")
         st.caption("Click any prompt below to run it immediately:")
-        for idx, sample in enumerate(SAMPLE_QUESTIONS):
+        for idx, sample in enumerate(active_questions):
             if st.button(sample, key=f"sample_q_{idx}", use_container_width=True):
                 selected_sample = sample
 
         st.divider()
         with st.expander("Live Database Schema (`PRAGMA table_info`)", expanded=False):
-            schema = load_schema_metadata(str(db_path))
+            schema = load_schema_metadata(str(active_db_path))
             for table_name, info in schema.items():
                 st.markdown(f"**`{table_name}`** — `{info['row_count']:,}` rows")
                 cols_df = pd.DataFrame(
@@ -279,7 +421,7 @@ def render_sidebar(db_path: Path) -> tuple[str, Optional[str]]:
             "in strict `?mode=ro` read-only URI mode."
         )
 
-    return api_key, selected_sample
+    return api_key, active_db_path, selected_sample
 
 
 def run_analysis(question: str, api_key: str, db_path: Path) -> None:
@@ -326,15 +468,22 @@ def run_analysis(question: str, api_key: str, db_path: Path) -> None:
 
 
 def main() -> None:
-    db_path = ensure_database()
-    api_key, selected_sample = render_sidebar(db_path)
+    default_db_path = ensure_database()
+    api_key, db_path, selected_sample = render_sidebar(default_db_path)
+    is_custom_dataset = db_path != default_db_path
 
     # Header
     st.title("Text-to-SQL Business Analytics Copilot")
-    st.markdown(
-        "Ask plain-English questions about your retail sales, customers, regions, and sales reps. "
-        "Every query is translated into transparent, read-only SQL and visualized automatically."
-    )
+    if is_custom_dataset:
+        st.markdown(
+            f"Analyzing **{st.session_state.get('dataset_label', 'your uploaded CSV dataset')}**. "
+            "Ask plain-English questions below or click one of the AI-generated starter prompts in the sidebar."
+        )
+    else:
+        st.markdown(
+            "Ask plain-English questions about your retail sales, customers, regions, and sales reps — "
+            "or upload your own CSV dataset in the sidebar. Every query runs as transparent, read-only SQL."
+        )
 
     if selected_sample:
         st.session_state["question_input"] = selected_sample
@@ -380,7 +529,7 @@ def main() -> None:
         st.warning("The query executed safely, but returned 0 rows. Try broadening your question.")
         return
 
-    render_summary_metrics(df, plan)
+    render_summary_metrics(df, plan, is_custom_dataset=is_custom_dataset)
     st.divider()
 
     fig = build_plotly_chart(df, plan)
