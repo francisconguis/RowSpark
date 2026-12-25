@@ -4,10 +4,6 @@
 
 **Live App:** [Launch RowSpark on Streamlit Community Cloud](https://rowspark.streamlit.app/)
 
----
-
-## Demo
-
 ![RowSpark Demo](assets/demo.gif)
 
 ---
