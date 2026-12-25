@@ -6,6 +6,12 @@
 
 ---
 
+## Demo
+
+![RowSpark Demo](assets/demo.gif)
+
+---
+
 ## Key Features
 
 - **Plain-English Text-to-SQL:** Translates natural-language questions into valid, read-only SQLite queries using Gemini structured outputs (Pydantic) with automatic retry and model fallback (`gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.5-flash`).
